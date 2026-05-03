@@ -1,0 +1,32 @@
+# Environment
+.env
+
+# Docs
+Architecture.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+
+# Virtual env
+.venv/
+venv/
+ENV/
+
+# Test/cache
+.pytest_cache/
+.coverage
+.coverage.*
+
+# Build
+build/
+dist/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+.github/
