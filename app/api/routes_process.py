@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
-from app.core.logging import log_event
+from app.core.logging import log_event, log_stage
 from app.core.safety_harness import anti_hallucination_filter, math_integrity_check
 from app.models.final import ResponseEnvelope
 from app.models.requests import ProcessRequest
@@ -53,10 +53,17 @@ async def process_document(
             raise HTTPException(status_code=400, detail="invalid_input")
 
         stage1 = _time_it(elapsed, "stage_1", lambda: extract_tokens(raw_text, ocr_confidence))
+        log_stage(
+            "1",
+            request_id,
+            {"token_count": len(stage1.raw_tokens), "currency": stage1.currency_hint},
+        )
         if not stage1.raw_tokens:
+            reason = "document too noisy" if ocr_confidence < 0.5 else "no numeric tokens found"
             return ResponseEnvelope(
                 request_id=request_id,
                 status="no_amounts_found",
+                reason=reason,
                 pipeline_halted_at="stage_1",
                 pipeline_confidence=None,
                 elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
@@ -71,6 +78,11 @@ async def process_document(
             "stage_2",
             lambda: normalize_tokens(stage1.raw_tokens, stage1.spans or []),
         )
+        log_stage(
+            "2",
+            request_id,
+            {"amount_count": len(stage2.normalized_amounts), "conf": stage2.normalization_confidence},
+        )
 
         rule_results, needs_llm, warnings = _time_it(
             elapsed,
@@ -79,7 +91,7 @@ async def process_document(
         )
 
         if needs_llm:
-            classified = classify_with_llm(raw_text, normalized_spans)
+            classified = classify_with_llm(raw_text, normalized_spans, rule_fallback=rule_results)
         else:
             classified = rule_results
 
@@ -94,6 +106,7 @@ async def process_document(
             return ResponseEnvelope(
                 request_id=request_id,
                 status="pipeline_error",
+                reason=None,
                 pipeline_halted_at="stage_3",
                 pipeline_confidence=None,
                 elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
@@ -107,12 +120,14 @@ async def process_document(
             warnings.append(math_warning)
 
         stage3_conf = _classification_confidence(filtered)
+        log_stage("3", request_id, {"needs_llm": needs_llm, "conf": stage3_conf})
 
         final_amounts, provenance_warnings = _time_it(
             elapsed,
             "stage_4",
             lambda: attach_provenance(raw_text, filtered, normalized_spans),
         )
+        log_stage("4", request_id, {"unresolved_count": len(provenance_warnings)})
         warnings.extend(provenance_warnings)
 
         pipeline_confidence = _pipeline_confidence(
@@ -125,6 +140,7 @@ async def process_document(
         response = ResponseEnvelope(
             request_id=request_id,
             status="ok",
+            reason=None,
             pipeline_halted_at=None,
             pipeline_confidence=pipeline_confidence,
             elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
@@ -149,6 +165,7 @@ async def process_document(
         return ResponseEnvelope(
             request_id=request_id,
             status="pipeline_error",
+            reason=None,
             pipeline_halted_at="unknown",
             pipeline_confidence=None,
             elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
@@ -175,8 +192,8 @@ def _pipeline_confidence(
     score = (0.30 * ocr_confidence) + (0.30 * normalization_confidence) + (0.40 * classification_confidence)
     if any("math_check_failed" in w for w in warnings):
         score -= 0.08
-    if any("provenance_unresolved" in w for w in warnings):
-        score -= 0.05
+    unresolved_count = sum(1 for w in warnings if "provenance_unresolved" in w)
+    score -= 0.05 * unresolved_count
     return max(0.10, round(score, 4))
 
 

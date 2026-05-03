@@ -64,7 +64,12 @@ def _apply_ocr_corrections(token: str) -> tuple[str, int]:
 def _numeric_context(chars: list[str], index: int) -> bool:
     left = chars[index - 1] if index > 0 else ""
     right = chars[index + 1] if index < len(chars) - 1 else ""
-    return left.isdigit() or right.isdigit()
+    lone_non_numeric = all(
+        c.isdigit() or c == "."
+        for i2, c in enumerate(chars)
+        if i2 != index
+    )
+    return left.isdigit() or right.isdigit() or lone_non_numeric
 
 
 def _parse_number(token: str) -> float | None:

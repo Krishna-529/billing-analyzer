@@ -7,6 +7,7 @@ class FinalAmount(BaseModel):
     type: str
     value: float
     source: str
+    label_confidence: float | None = None
 
 
 class FinalOutput(BaseModel):
@@ -22,6 +23,7 @@ class ResponseEnvelope(BaseModel):
 
     request_id: str
     status: str
+    reason: str | None = None
     pipeline_halted_at: str | None
     pipeline_confidence: float | None
     elapsed_ms: dict[str, int]

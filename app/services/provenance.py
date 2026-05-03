@@ -11,6 +11,7 @@ def attach_provenance(
     results: list[FinalAmount] = []
 
     for item in classified_amounts:
+        local_item = dict(item)
         span_id = int(item.get("span_id", -1))
         span = span_lookup.get(span_id)
         if not span:
@@ -21,11 +22,16 @@ def attach_provenance(
             if source == "unresolved":
                 warnings.append({"provenance_unresolved": [float(item.get("value"))]})
 
+        if source == "unresolved":
+            current_conf = float(local_item.get("label_confidence", 0.0))
+            local_item["label_confidence"] = max(0.0, current_conf - 0.10)
+
         results.append(
             FinalAmount(
-                type=str(item.get("type")),
-                value=float(item.get("value")),
+                type=str(local_item.get("type")),
+                value=float(local_item.get("value")),
                 source=source,
+                label_confidence=float(local_item.get("label_confidence", 0.0)),
             )
         )
 

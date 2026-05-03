@@ -5,6 +5,8 @@ from app.api.routes_process import router as process_router
 from app.api.routes_stages import router as stage_router
 from app.core.settings import settings
 
+VERSION = "1.0.0"
+
 app = FastAPI(title="SmartMed Billing Analyzer", version="1.0.0")
 
 app.add_middleware(
@@ -26,6 +28,7 @@ async def health_check():
     opencv_ready = _dependency_available("cv2")
     return {
         "status": "ok",
+        "version": VERSION,
         "llm_provider": settings.llm_provider,
         "llm_ready": llm_ready,
         "tesseract_ready": tesseract_ready,

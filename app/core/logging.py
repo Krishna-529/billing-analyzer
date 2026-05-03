@@ -25,3 +25,7 @@ def log_event(event: str, request_id: str, payload: dict[str, Any] | None = None
     if payload:
         message.update(payload)
     logger.info(json.dumps(message))
+
+
+def log_stage(stage: str, request_id: str, data: dict = {}) -> None:
+    log_event(f"stage_{stage}_complete", request_id, data)
