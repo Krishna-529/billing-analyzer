@@ -7,12 +7,12 @@ from app.services.token_extractor import extract_tokens
 
 
 def test_no_amounts_found():
-    output = extract_tokens("no amounts here", 1.0)
+    output = extract_tokens("no amounts here", 1.0, [])
     assert output.raw_tokens == []
 
 
 def test_noisy_ocr_input():
-    output = extract_tokens("T0tal: Rs l200 | Pald: 1000 | Due: 200", 1.0)
+    output = extract_tokens("T0tal: Rs l200 | Pald: 1000 | Due: 200", 1.0, [])
     assert "l200" in output.raw_tokens or "1200" in output.raw_tokens
 
 

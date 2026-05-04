@@ -22,8 +22,12 @@ def normalize_tokens(raw_tokens: list[str], spans: list[TokenSpan]) -> tuple[Sta
             continue
 
         raw = span.token
-        cleaned = raw.replace(",", "").replace(" ", "")
-        cleaned = cleaned.strip()
+        cleaned = raw.strip()
+        if "," in cleaned:
+            last_comma = cleaned.rfind(",")
+            if last_comma != -1 and last_comma == len(cleaned) - 3:
+                cleaned = cleaned[:last_comma] + "." + cleaned[last_comma + 1:]
+        cleaned = cleaned.replace(",", "").replace(" ", "")
         corrected, sub_count = _apply_ocr_corrections(cleaned)
         substitutions += sub_count
 

@@ -21,25 +21,28 @@ def anti_hallucination_filter(
 def math_integrity_check(
     classified_amounts: list[dict[str, object]],
 ) -> tuple[bool, dict[str, object] | None]:
-    totals = _extract_by_type(classified_amounts)
-    if not all(k in totals for k in ("total_bill", "paid", "due")):
+    totals = [float(item["value"]) for item in classified_amounts if item["type"] == "total_bill"]
+    paids = [float(item["value"]) for item in classified_amounts if item["type"] == "paid"]
+    dues = [float(item["value"]) for item in classified_amounts if item["type"] == "due"]
+
+    if not totals or not paids or not dues:
         return True, None
 
-    total = totals["total_bill"]
-    paid = totals["paid"]
-    due = totals["due"]
-    if total == 0:
+    grand_total = max(totals)
+    sum_paid = sum(paids)
+    sum_due = sum(dues)
+    if grand_total == 0:
         return True, None
 
-    delta = abs((paid + due) - total) / total
+    delta = abs((sum_paid + sum_due) - grand_total) / grand_total
     if delta <= 0.05:
         return True, None
 
     warning = {
         "math_check_failed": {
-            "total": total,
-            "paid": paid,
-            "due": due,
+            "grand_total": grand_total,
+            "sum_paid": sum_paid,
+            "sum_due": sum_due,
             "delta": round(delta, 6),
         }
     }

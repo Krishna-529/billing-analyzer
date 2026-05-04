@@ -51,6 +51,10 @@ Use the HTTPS forwarding URL in your demo video and for API calls.
 - `OPENAI_API_KEY`: OpenAI API key (optional fallback)
 - `OPENAI_MODEL`: Model name (default: gpt-4o-mini)
 - `STRICT_MODE`: `true` to hard-fail math integrity check
+- `TESSERACT_CMD`: Full path to tesseract binary (Windows only if not in PATH)
+- `OCR_DPI`: OCR DPI hint (default: 300)
+- `OCR_PSM`: Tesseract page segmentation mode (default: 6)
+- `OCR_OEM`: Tesseract engine mode (default: 3)
 
 ## Endpoints
 - `POST /process` - full pipeline (text or image)

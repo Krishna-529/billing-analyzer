@@ -28,13 +28,13 @@ async def ocr_endpoint(file: UploadFile | None = File(default=None), payload: di
     else:
         raise HTTPException(status_code=400, detail="image_required")
 
-    raw_text, ocr_confidence = ocr_image(image_bytes)
-    return {"raw_text": raw_text, "ocr_confidence": ocr_confidence}
+    raw_text, ocr_confidence, spatial_tokens = ocr_image(image_bytes)
+    return {"raw_text": raw_text, "ocr_confidence": ocr_confidence, "spatial_tokens": spatial_tokens}
 
 
 @router.post("/extract", response_model=Stage1Output)
 async def extract_endpoint(payload: ExtractRequest):
-    return extract_tokens(payload.text, 1.0)
+    return extract_tokens(payload.text, 1.0, [])
 
 
 @router.post("/normalize", response_model=Stage2Output)

@@ -14,13 +14,20 @@ def preprocess_image(image_bytes: bytes) -> Any:
         raise RuntimeError("invalid_image")
 
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    denoised = cv2.fastNlMeansDenoising(gray)
+    height, width = gray.shape[:2]
+    scale = 2.0 if max(height, width) < 1600 else 1.0
+    if scale != 1.0:
+        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    enhanced = clahe.apply(gray)
+    denoised = cv2.fastNlMeansDenoising(enhanced)
     threshold = cv2.adaptiveThreshold(
         denoised,
         255,
-        cv2.ADAPTIVE_THRESH_MEAN_C,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY,
-        15,
+        31,
         10,
     )
     deskewed = _deskew(threshold)

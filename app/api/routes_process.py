@@ -43,16 +43,23 @@ async def process_document(
         if payload and payload.text:
             raw_text = payload.text
             ocr_confidence = 1.0
+            spatial_tokens = []
         elif payload and payload.base64_image:
             image_bytes = base64.b64decode(payload.base64_image)
-            raw_text, ocr_confidence = _time_it(elapsed, "ocr", lambda: ocr_image(image_bytes))
+            raw_text, ocr_confidence, spatial_tokens = _time_it(
+                elapsed, "ocr", lambda: ocr_image(image_bytes)
+            )
         elif file:
             image_bytes = await file.read()
-            raw_text, ocr_confidence = _time_it(elapsed, "ocr", lambda: ocr_image(image_bytes))
+            raw_text, ocr_confidence, spatial_tokens = _time_it(
+                elapsed, "ocr", lambda: ocr_image(image_bytes)
+            )
         else:
             raise HTTPException(status_code=400, detail="invalid_input")
 
-        stage1 = _time_it(elapsed, "stage_1", lambda: extract_tokens(raw_text, ocr_confidence))
+        stage1 = _time_it(
+            elapsed, "stage_1", lambda: extract_tokens(raw_text, ocr_confidence, spatial_tokens)
+        )
         log_stage(
             "1",
             request_id,

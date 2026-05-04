@@ -3,23 +3,35 @@ from app.utils.currency import detect_currency
 from app.utils.regexes import AMOUNT_RE, PLAIN_RE, PCT_RE
 
 
-def extract_tokens(raw_text: str, ocr_confidence: float) -> Stage1Output:
+def extract_tokens(
+    raw_text: str,
+    ocr_confidence: float,
+    spatial_tokens: list[dict] = [],
+) -> Stage1Output:
     spans: list[TokenSpan] = []
 
     for match in PCT_RE.finditer(raw_text):
+        if not _is_valid_context(raw_text, match.start(), match.end(), match.group()):
+            continue
         spans.append(TokenSpan(token=match.group(), start=match.start(), end=match.end(), is_percent=True))
 
     for match in AMOUNT_RE.finditer(raw_text):
         if _overlaps(spans, match.start(), match.end()):
+            continue
+        if not _is_valid_context(raw_text, match.start(), match.end(), match.group()):
             continue
         spans.append(TokenSpan(token=match.group(), start=match.start(), end=match.end()))
 
     for match in PLAIN_RE.finditer(raw_text):
         if _overlaps(spans, match.start(), match.end()):
             continue
+        if not _is_valid_context(raw_text, match.start(), match.end(), match.group()):
+            continue
         spans.append(TokenSpan(token=match.group(), start=match.start(), end=match.end()))
 
     spans.sort(key=lambda item: item.start)
+    if spatial_tokens:
+        spans = _filter_by_terminal_peak(raw_text, spans, spatial_tokens)
     raw_tokens = [span.token for span in spans]
 
     confidence = _stage1_confidence(raw_text, ocr_confidence)
@@ -33,6 +45,130 @@ def _overlaps(existing: list[TokenSpan], start: int, end: int) -> bool:
         if not (end <= span.start or start >= span.end):
             return True
     return False
+
+
+def _is_valid_context(raw_text: str, start: int, end: int, token: str) -> bool:
+    stripped = token.strip()
+
+    if not any(char.isdigit() for char in stripped):
+        return False
+
+    if len(stripped) == 1:
+        return False
+
+    if "." not in stripped and "," not in stripped and 5 <= len(stripped) <= 7:
+        return False
+
+    if len(stripped) > 8 and "." not in stripped and "," not in stripped:
+        return False
+
+    left = raw_text[start - 1] if start > 0 else ""
+    right = raw_text[end] if end < len(raw_text) else ""
+    if left in {"/", "-"} or right in {"/", "-"}:
+        return False
+
+    return True
+
+
+def _filter_by_terminal_peak(
+    raw_text: str,
+    spans: list[TokenSpan],
+    spatial_tokens: list[dict],
+) -> list[TokenSpan]:
+    token_positions = _build_spatial_positions(raw_text, spatial_tokens)
+    if not token_positions:
+        return spans
+
+    span_xmax: list[tuple[TokenSpan, float]] = []
+    for span in spans:
+        candidate = _match_span_to_spatial(span, token_positions, raw_text)
+        if candidate is None:
+            continue
+        x_max = candidate["left"] + candidate["width"]
+        span_xmax.append((span, x_max))
+
+    if not span_xmax:
+        return spans
+
+    clusters = _cluster_by_xmax(span_xmax, threshold=100.0)
+    if not clusters:
+        return spans
+
+    page_width_approx = max(_avg_xmax(cluster) for cluster in clusters)
+    keep: set[int] = set()
+    for cluster in clusters:
+        if _avg_xmax(cluster) > (page_width_approx * 0.40):
+            for item in cluster:
+                keep.add(id(item[0]))
+    return [span for span in spans if id(span) in keep]
+
+
+def _build_spatial_positions(raw_text: str, spatial_tokens: list[dict]) -> list[dict[str, object]]:
+    positions: list[dict[str, object]] = []
+    cursor = 0
+    for token in spatial_tokens:
+        text = str(token.get("text", ""))
+        if not text:
+            continue
+        idx = raw_text.find(text, cursor)
+        if idx == -1:
+            idx = raw_text.find(text)
+        if idx == -1:
+            continue
+        entry = {
+            "text": text,
+            "start": idx,
+            "end": idx + len(text),
+            "left": float(token.get("left", 0)),
+            "width": float(token.get("width", 0)),
+        }
+        positions.append(entry)
+        cursor = entry["end"]
+    return positions
+
+
+def _match_span_to_spatial(
+    span: TokenSpan,
+    token_positions: list[dict[str, object]],
+    raw_text: str,
+) -> dict[str, object] | None:
+    for token in token_positions:
+        if span.start <= token["start"] < span.end:
+            return token
+    span_text = raw_text[span.start:span.end]
+    for token in token_positions:
+        if token["text"] and token["text"] in span_text:
+            return token
+    return None
+
+
+def _cluster_by_xmax(
+    span_xmax: list[tuple[TokenSpan, float]],
+    threshold: float,
+) -> list[list[tuple[TokenSpan, float]]]:
+    ordered = sorted(span_xmax, key=lambda item: item[1])
+    clusters: list[list[tuple[TokenSpan, float]]] = []
+    current: list[tuple[TokenSpan, float]] = []
+
+    for item in ordered:
+        if not current:
+            current = [item]
+            continue
+        if abs(item[1] - _avg_xmax(current)) <= threshold:
+            current.append(item)
+        else:
+            clusters.append(current)
+            current = [item]
+
+    if current:
+        clusters.append(current)
+    return clusters
+
+
+def _avg_xmax(items: list[tuple[TokenSpan, float]]) -> float:
+    if not items:
+        return 0.0
+    return sum(item[1] for item in items) / len(items)
 
 
 def _stage1_confidence(raw_text: str, ocr_confidence: float) -> float:
