@@ -1,5 +1,6 @@
 from app.models.stage2 import Stage2Output
 from app.models.stage1 import TokenSpan
+from app.services.token_extractor import build_spatial_context
 
 
 _OCR_CORRECTIONS = {
@@ -11,7 +12,12 @@ _OCR_CORRECTIONS = {
 }
 
 
-def normalize_tokens(raw_tokens: list[str], spans: list[TokenSpan]) -> tuple[Stage2Output, list[dict[str, object]]]:
+def normalize_tokens(
+    raw_tokens: list[str],
+    spans: list[TokenSpan],
+    raw_text: str = "",
+    spatial_tokens: list[dict] = [],
+) -> tuple[Stage2Output, list[dict[str, object]]]:
     normalized: list[float] = []
     normalized_spans: list[dict[str, object]] = []
     substitutions = 0
@@ -37,6 +43,12 @@ def normalize_tokens(raw_tokens: list[str], spans: list[TokenSpan]) -> tuple[Sta
             continue
 
         normalized.append(value)
+        if spatial_tokens:
+            context = build_spatial_context(span.start, span.end, spatial_tokens, raw_text)
+        else:
+            context_start = max(span.start - 40, 0)
+            context_end = min(span.end + 40, len(raw_text))
+            context = raw_text[context_start:context_end] if raw_text else ""
         normalized_spans.append(
             {
                 "span_id": idx,
@@ -44,6 +56,7 @@ def normalize_tokens(raw_tokens: list[str], spans: list[TokenSpan]) -> tuple[Sta
                 "value": value,
                 "start": span.start,
                 "end": span.end,
+                "context": context,
             }
         )
 
@@ -66,6 +79,9 @@ def _apply_ocr_corrections(token: str) -> tuple[str, int]:
 
 
 def _numeric_context(chars: list[str], index: int) -> bool:
+    digit_ratio = sum(1 for c in chars if c.isdigit()) / max(len(chars), 1)
+    if digit_ratio > 0.4:
+        return True
     left = chars[index - 1] if index > 0 else ""
     right = chars[index + 1] if index < len(chars) - 1 else ""
     lone_non_numeric = all(

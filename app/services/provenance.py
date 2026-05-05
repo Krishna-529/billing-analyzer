@@ -31,7 +31,6 @@ def attach_provenance(
                 type=str(local_item.get("type")),
                 value=float(local_item.get("value")),
                 source=source,
-                label_confidence=float(local_item.get("label_confidence", 0.0)),
             )
         )
 

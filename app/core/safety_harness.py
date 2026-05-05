@@ -52,6 +52,72 @@ def math_integrity_check(
     return True, warning
 
 
+def reconcile_amounts(
+    classified_amounts: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    warnings: list[dict] = []
+    totals = [item for item in classified_amounts if item.get("type") == "total_bill"]
+    paids = [item for item in classified_amounts if item.get("type") == "paid"]
+    dues = [item for item in classified_amounts if item.get("type") == "due"]
+
+    if any(len(items) > 1 for items in (totals, paids, dues)):
+        return classified_amounts, warnings
+
+    total_val = float(totals[0].get("value")) if totals else None
+    paid_val = float(paids[0].get("value")) if paids else None
+    due_val = float(dues[0].get("value")) if dues else None
+
+    present = [total_val is not None, paid_val is not None, due_val is not None]
+    if sum(present) == 2:
+        if total_val is None:
+            total_val = paid_val + due_val
+            classified_amounts.append(
+                {
+                    "type": "total_bill",
+                    "value": float(total_val),
+                    "label_confidence": 0.75,
+                    "inferred": True,
+                }
+            )
+        elif paid_val is None:
+            paid_val = total_val - due_val
+            classified_amounts.append(
+                {
+                    "type": "paid",
+                    "value": float(paid_val),
+                    "label_confidence": 0.75,
+                    "inferred": True,
+                }
+            )
+        else:
+            due_val = total_val - paid_val
+            classified_amounts.append(
+                {
+                    "type": "due",
+                    "value": float(due_val),
+                    "label_confidence": 0.75,
+                    "inferred": True,
+                }
+            )
+        return classified_amounts, warnings
+
+    if all(present):
+        delta = abs((paid_val + due_val) - total_val)
+        if delta > 1.0:
+            warnings.append(
+                {
+                    "arithmetic_contradiction": {
+                        "total": total_val,
+                        "paid": paid_val,
+                        "due": due_val,
+                        "delta": round(delta, 2),
+                    }
+                }
+            )
+
+    return classified_amounts, warnings
+
+
 def _value_in_list(value: float, values: list[float]) -> bool:
     for candidate in values:
         if abs(candidate - value) <= 0.005:

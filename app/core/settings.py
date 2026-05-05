@@ -17,6 +17,7 @@ class Settings(BaseModel):
     ocr_psm: int = int(os.getenv("OCR_PSM", "6"))
     ocr_oem: int = int(os.getenv("OCR_OEM", "3"))
     ocr_dpi: int = int(os.getenv("OCR_DPI", "300"))
+    log_llm_payload: bool = os.getenv("LOG_LLM_PAYLOAD", "false").lower() == "true"
 
 
 settings = Settings()

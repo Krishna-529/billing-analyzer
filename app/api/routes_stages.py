@@ -39,7 +39,7 @@ async def extract_endpoint(payload: ExtractRequest):
 
 @router.post("/normalize", response_model=Stage2Output)
 async def normalize_endpoint(payload: NormalizeRequest):
-    stage2, _ = normalize_tokens(payload.raw_tokens, _spans_from_tokens(payload.raw_tokens))
+    stage2, _ = normalize_tokens(payload.raw_tokens, _spans_from_tokens(payload.raw_tokens), "", [])
     return stage2
 
 

@@ -2,7 +2,6 @@
 .env
 
 # Docs
-Architecture.md
 
 # Python
 __pycache__/

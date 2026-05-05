@@ -18,7 +18,7 @@ def test_noisy_ocr_input():
 
 def test_ocr_correction_leading_char():
     spans = [TokenSpan(token="l200", start=0, end=4)]
-    stage2, _ = normalize_tokens(["l200"], spans)
+    stage2, _ = normalize_tokens(["l200"], spans, "")
     assert stage2.normalized_amounts == [1200.0]
 
 

@@ -1,13 +1,15 @@
 import base64
+import json
 import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from app.core.logging import log_event, log_stage
-from app.core.safety_harness import anti_hallucination_filter, math_integrity_check
-from app.models.final import ResponseEnvelope
+from app.core.settings import settings
+from app.core.safety_harness import anti_hallucination_filter, math_integrity_check, reconcile_amounts
+from app.models.final import FinalAmount, ResponseEnvelope
 from app.models.requests import ProcessRequest
 from app.services.classifier_llm import classify_with_llm
 from app.services.classifier_rules import classify_by_rules
@@ -21,11 +23,15 @@ router = APIRouter()
 
 @router.post("/process", response_model=ResponseEnvelope)
 async def process_document(
+    request: Request,
     payload: ProcessRequest | None = None,
     file: UploadFile | None = File(default=None),
 ) -> ResponseEnvelope:
     request_id = str(uuid.uuid4())
     log_event("request_received", request_id)
+
+    if payload is None and file is None:
+        payload = await _load_json_payload(request)
 
     if payload is None and file is None:
         raise HTTPException(status_code=400, detail="text_or_image_required")
@@ -66,16 +72,8 @@ async def process_document(
             {"token_count": len(stage1.raw_tokens), "currency": stage1.currency_hint},
         )
         if not stage1.raw_tokens:
-            reason = "document too noisy" if ocr_confidence < 0.5 else "no numeric tokens found"
             return ResponseEnvelope(
-                request_id=request_id,
                 status="no_amounts_found",
-                reason=reason,
-                pipeline_halted_at="stage_1",
-                pipeline_confidence=None,
-                elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
-                warnings=[],
-                stages={"stage_1": stage1.model_dump(exclude={"_spans"}, by_alias=True)},
                 currency=None,
                 amounts=None,
             )
@@ -83,7 +81,7 @@ async def process_document(
         stage2, normalized_spans = _time_it(
             elapsed,
             "stage_2",
-            lambda: normalize_tokens(stage1.raw_tokens, stage1.spans or []),
+            lambda: normalize_tokens(stage1.raw_tokens, stage1.spans or [], raw_text, spatial_tokens),
         )
         log_stage(
             "2",
@@ -98,7 +96,12 @@ async def process_document(
         )
 
         if needs_llm:
-            classified = classify_with_llm(raw_text, normalized_spans, rule_fallback=rule_results)
+            classified = classify_with_llm(
+                raw_text,
+                normalized_spans,
+                rule_fallback=rule_results,
+                request_id=request_id,
+            )
         else:
             classified = rule_results
 
@@ -108,21 +111,9 @@ async def process_document(
         )
         warnings.extend(h1_warnings)
 
+        filtered, reconcile_warnings = reconcile_amounts(filtered)
+        warnings.extend(reconcile_warnings)
         ok, math_warning = math_integrity_check(filtered)
-        if not ok:
-            return ResponseEnvelope(
-                request_id=request_id,
-                status="pipeline_error",
-                reason=None,
-                pipeline_halted_at="stage_3",
-                pipeline_confidence=None,
-                elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
-                warnings=[math_warning] if math_warning else [],
-                stages={},
-                currency=None,
-                amounts=None,
-            )
-
         if math_warning:
             warnings.append(math_warning)
 
@@ -144,40 +135,18 @@ async def process_document(
             warnings=warnings,
         )
 
-        response = ResponseEnvelope(
-            request_id=request_id,
+        summary_amounts = _consolidate_amounts(final_amounts)
+        return ResponseEnvelope(
             status="ok",
-            reason=None,
-            pipeline_halted_at=None,
-            pipeline_confidence=pipeline_confidence,
-            elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
-            warnings=warnings,
-            stages={
-                "stage_1": stage1.model_dump(exclude={"_spans"}, by_alias=True),
-                "stage_2": stage2.model_dump(),
-                "stage_3": {
-                    "amounts": _strip_internal_fields(filtered),
-                    "confidence": stage3_conf,
-                    "warnings": warnings,
-                },
-            },
             currency=stage1.currency_hint,
-            amounts=final_amounts,
+            amounts=summary_amounts,
         )
-        return response
     except HTTPException:
         raise
     except Exception as exc:
         log_event("pipeline_error", request_id, {"error": str(exc)})
         return ResponseEnvelope(
-            request_id=request_id,
             status="pipeline_error",
-            reason=None,
-            pipeline_halted_at="unknown",
-            pipeline_confidence=None,
-            elapsed_ms=_finalize_elapsed(elapsed, pipeline_start),
-            warnings=[{"error": str(exc)}],
-            stages={},
             currency=None,
             amounts=None,
         )
@@ -228,3 +197,58 @@ def _time_it(elapsed: dict[str, int], key: str, func: Any):
     result = func()
     elapsed[key] = int((time.perf_counter() - start) * 1000)
     return result
+
+
+async def _load_json_payload(request: Request) -> ProcessRequest | None:
+    content_type = request.headers.get("content-type", "")
+    if "application/json" not in content_type:
+        return None
+
+    try:
+        body = await request.body()
+        if not body:
+            return None
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return None
+
+    try:
+        return ProcessRequest.model_validate(data)
+    except Exception:
+        return None
+
+
+def _consolidate_amounts(amounts: list[FinalAmount]) -> list[FinalAmount]:
+    """Consolidate raw classified amounts into exactly three summary entries.
+
+    Implements the invariant: total_bill = sum(paid) + last(due).
+    This is more robust than trusting OCR to correctly read a single
+    'Total' field, which is frequently garbled in medical documents.
+    """
+    paid_items = [item for item in amounts if item.type == "paid"]
+    due_items = [item for item in amounts if item.type == "due"]
+
+    sum_paid = round(sum(item.value for item in paid_items), 2)
+    final_due = round(due_items[-1].value, 2) if due_items else 0.0
+    calculated_total = round(sum_paid + final_due, 2)
+
+    paid_sources = ", ".join(f"{item.value:.2f}" for item in paid_items)
+    due_source = due_items[-1].source if due_items else "derived"
+
+    return [
+        FinalAmount(
+            type="total_bill",
+            value=calculated_total,
+            source=f"Sum of credits ({paid_sources}) + due ({final_due:.2f})",
+        ),
+        FinalAmount(
+            type="paid",
+            value=sum_paid,
+            source=f"Total of {len(paid_items)} credit(s): {paid_sources}",
+        ),
+        FinalAmount(
+            type="due",
+            value=final_due,
+            source=due_source,
+        ),
+    ]

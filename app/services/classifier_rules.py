@@ -1,13 +1,42 @@
 from collections import Counter
 
 LABEL_KEYWORDS = {
-    "total_bill": ["total", "grand total", "net amount", "bill amount"],
-    "paid": ["paid", "received", "payment"],
-    "due": ["due", "balance", "outstanding", "pending"],
-    "discount": ["discount", "concession"],
-    "tax": ["tax", "gst", "vat", "cgst", "sgst"],
-    "advance": ["advance", "deposit"],
-    "refund": ["refund", "reversal"],
+    "total_bill": [
+        "total",
+        "grand total",
+        "net amount",
+        "bill amount",
+        "total charges",
+        "gross total",
+        "net payable",
+        "bill amt",
+        "net bill",
+    ],
+    "paid": [
+        "paid",
+        "received",
+        "payment",
+        "insurance payment",
+        "amt paid",
+        "amount paid",
+        "cash received",
+        "collected",
+    ],
+    "due": [
+        "due",
+        "balance",
+        "outstanding",
+        "pending",
+        "balance due",
+        "amount due",
+        "net due",
+        "remaining",
+        "outstanding",
+    ],
+    "discount": ["discount", "concession", "uninsured discount", "rebate", "waiver"],
+    "tax": ["tax", "gst", "vat", "cgst", "sgst", "igst", "cess", "surcharge"],
+    "advance": ["advance", "deposit", "advance paid", "token"],
+    "refund": ["refund", "reversal", "credit note"],
 }
 
 
@@ -27,8 +56,8 @@ def classify_by_rules(raw_text: str, normalized_spans: list[dict[str, object]]) 
         value = float(item["value"])
         start = int(item["start"])
         end = int(item["end"])
-        window_start = max(0, start - 40)
-        window_end = min(len(raw_text), end + 40)
+        window_start = max(0, start - 60)
+        window_end = min(len(raw_text), end + 60)
         context = raw_text[window_start:window_end].lower()
 
         labels = _match_labels(context)
